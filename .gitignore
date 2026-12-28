@@ -1,0 +1,14 @@
+# Private to this PC: settings.json can hold the game's telemetry passphrase, and paired.json the
+# key that lets a paired tablet in.
+settings.json
+paired.json
+
+# Not ours to publish: the StarDeck plugin (program, art, fonts, key layouts) and Google's tools.
+com.cloudimperiumgames.stardeck.sdPlugin/
+platform-tools/
+*.exe
+*.dll
+*.zip
+
+__pycache__/
+*.log

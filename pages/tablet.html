@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Verse Panel</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; overflow: hidden; background: #000; }
+  body { color: #9fc3d2; font: 14px/1 Roboto, system-ui, sans-serif; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #deck, #bar { position: absolute; }
+  .key, .panel { position: absolute; overflow: hidden; background: #000; }
+  .key { border-radius: 10%; }
+  .key.used { background: #05090c; }
+  .key img, .item img { display: block; width: 100%; height: 100%; }
+  .key.down img { opacity: .6; transform: scale(.95); }
+  .title { position: absolute; left: 0; right: 0; bottom: 6%; text-align: center; color: #fff; font-weight: 500; white-space: pre-line; }
+  .strip { position: absolute; left: 0; top: 0; width: 200px; height: 100px; transform-origin: 0 0; }
+  .item { position: absolute; overflow: hidden; white-space: nowrap; }
+  .panel + .panel { border-left: 1px solid #14242c; }
+  .alert::after { content: ''; position: absolute; left: 0; right: 0; top: 0; bottom: 0; border: 4px solid #ffb65c; border-radius: inherit; }
+  #bar { display: flex; align-items: center; }
+  #bar > * + * { margin-left: 14px; }
+  #bar span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #bar b { color: #001018; background: #ffb65c; border-radius: 4px; padding: 5px 8px; font-weight: 500; }
+  #bar button { height: 36px; padding: 0 16px; background: none; color: inherit; border: 1px solid #2b5264; border-radius: 6px; font: inherit; }
+  #lost { position: absolute; left: 0; right: 0; top: 0; bottom: 0; display: grid; place-content: center; text-align: center; background: rgba(0, 0, 0, .86);
+    color: #dff1f8; font-size: 24px; line-height: 1.4; }
+  #lost small { color: #9fc3d2; font-size: 17px; }
+  #unplug { position: absolute; left: 0; right: 0; top: 0; bottom: 0; display: grid; place-content: center; text-align: center; color: #001018; background: #ffb65c;
+    font-size: 64px; font-weight: 500; line-height: 1.2; }
+  #unplug small { display: block; font-size: 24px; font-weight: 400; }
+  #unplug { animation: flash 2s step-end infinite; }
+  @keyframes flash { 50% { background: #000; color: #ffb65c; } }
+  @media (prefers-reduced-motion: reduce) { #unplug { animation: none; } }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="deck"></div>
+<div id="bar"><span id="page"></span><b id="demo" hidden>Demo data</b><button id="full">Full screen</button></div>
+<div id="lost">Not connected to your PC<small id="why">Plug in the cable, and check that Verse Panel is running.</small></div>
+<div id="unplug" role="alert" hidden><div>Unplug the tablet<small>Star Citizen has closed. Touch to dismiss.</small></div></div>
+<script>
+// Plain old script, so that a browser too old for the page can still say so.
+window.onerror = function (message, file, line) {
+  document.getElementById('lost').hidden = false;
+  document.getElementById('why').textContent = 'Page error: ' + message + ' (line ' + line + '). ' + navigator.userAgent;
+};
+</script>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const slots = new Map(), views = new Map(), layouts = new Map();
+let model = null, socket = null, opened = false;
+
+const send = (message) => { if (socket && socket.readyState === 1) socket.send(JSON.stringify(message)); };
+
+function connect() {
+  socket = new WebSocket('ws://' + location.host + '/ws');
+  socket.onopen = () => { opened = true; send({ t: 'tablet', browser: navigator.userAgent }); };
+  socket.onmessage = (event) => receive(JSON.parse(event.data));
+  socket.onclose = () => { $('lost').hidden = false; $('unplug').hidden = true;
+    $('why').textContent = opened ? 'Plug in the cable, and check that Verse Panel is running.'
+      : 'This page has not reached the program yet. Check that Verse Panel is running, then reload the page.'; setTimeout(connect, 1500); };
+}
+
+function receive(message) {
+  if (message.t === 'snapshot') {
+    model = message;
+    slots.clear();
+    for (const slot of message.slots) slots.set(slot.key, slot);
+    build();
+    $('lost').hidden = true;
+    setGame(message.game);
+  } else if (message.t === 'slot') {
+    slots.set(message.slot.key, message.slot);
+    paint(message.slot.key);
+  } else if (message.t === 'flash' && message.kind === 'alert') {
+    const view = views.get(message.key);
+    if (view) { view.el.classList.add('alert'); setTimeout(() => view.el.classList.remove('alert'), 900); }
+  } else if (message.t === 'game') {
+    setGame(message.game);
+  } else if (message.t === 'plugin' && model) {
+    model.plugin = message.status;
+    status();
+  }
+}
+
+function status() {
+  const running = model.plugin === 'running';
+  $('page').textContent = running ? (model.view.pageName || '') : 'The plugin is starting on your PC';
+  $('demo').hidden = !model.demo;
+}
+
+// Keeps the same elements while the deck's shape stays the same, so a page change does not flash.
+let shape = '';
+function build() {
+  const { columns, rows, dials } = model.deck;
+  const next = [columns, rows, dials].join();
+  if (next !== shape) {
+    shape = next;
+    $('deck').textContent = '';
+    views.clear();
+    for (let row = 0; row < rows; row++) for (let column = 0; column < columns; column++) addKey(`k:${column},${row}`);
+    for (let dial = 0; dial < dials; dial++) addPanel(`e:${dial}`);
+    fit();
+  }
+  for (const key of views.keys()) paint(key);
+  status();
+}
+
+function fit() {
+  if (!model) return;
+  const { columns, rows, dials } = model.deck;
+  const W = innerWidth, H = innerHeight, edge = 6, bar = H >= 520 ? 44 : 0;
+  const gap = Math.max(4, Math.round(W / 130));
+  const wide = W - 2 * edge;
+  // The strip is half as tall as each panel is wide. Keys take the rest, square.
+  let strip = dials ? wide / dials / 2 : 0;
+  const room = () => (H - bar - 2 * edge - strip - (dials ? gap * 1.5 : 0) - (rows - 1) * gap) / rows;
+  const size = Math.floor(Math.min((wide - (columns - 1) * gap) / columns, room()));
+  const left = Math.round((W - columns * size - (columns - 1) * gap) / 2);
+  const tall = rows * size + (rows - 1) * gap + (dials ? gap * 1.5 + strip : 0);
+  const top = bar + Math.round((H - bar - tall) / 2);
+  $('bar').hidden = !bar;
+  $('bar').style.cssText = `left:${edge + 6}px;right:${edge + 6}px;top:${edge}px;height:${bar - edge}px`;
+  for (const [key, view] of views) {
+    const box = view.el.style;
+    if (key[0] === 'k') {
+      const [column, row] = key.slice(2).split(',').map(Number);
+      box.left = left + column * (size + gap) + 'px';
+      box.top = top + row * (size + gap) + 'px';
+      box.width = box.height = size + 'px';
+      box.fontSize = size / 9 + 'px';
+    } else {
+      const each = wide / dials;
+      box.left = edge + Number(key.slice(2)) * each + 'px';
+      box.top = top + rows * (size + gap) + gap * .5 + 'px';
+      box.width = each + 'px';
+      box.height = strip + 'px';
+      view.inner.style.transform = `scale(${each / 200})`;
+    }
+  }
+}
+addEventListener('resize', fit);
+
+function addKey(key) {
+  const el = document.createElement('div'), img = new Image(), title = document.createElement('div');
+  el.className = 'key';
+  title.className = 'title';
+  el.append(img, title);
+  $('deck').append(el);
+  views.set(key, { el, img, title });
+  el.addEventListener('pointerdown', (event) => {
+    if (!slots.has(key)) return;
+    el.setPointerCapture(event.pointerId);
+    el.classList.add('down');
+    send({ t: 'key', key, down: true });
+  });
+  const up = () => {
+    if (!el.classList.contains('down')) return;
+    el.classList.remove('down');
+    send({ t: 'key', key, down: false });
+  };
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
+}
+
+// Tap a tab to open it, swipe sideways to turn the dial, hold to push it.
+function addPanel(key) {
+  const el = document.createElement('div'), inner = document.createElement('div');
+  el.className = 'panel';
+  inner.className = 'strip';
+  el.append(inner);
+  $('deck').append(el);
+  views.set(key, { el, inner });
+  let from = null, timer = 0;
+  const stop = () => { clearTimeout(timer); from = null; };
+  el.addEventListener('pointerdown', (event) => {
+    if (!slots.has(key)) return;
+    el.setPointerCapture(event.pointerId);
+    from = { x: event.clientX, turned: false };
+    timer = setTimeout(() => {
+      from = null;
+      send({ t: 'dial', key, down: true });
+      send({ t: 'dial', key, down: false });
+    }, 550);
+  });
+  el.addEventListener('pointermove', (event) => {
+    if (!from) return;
+    const ticks = Math.trunc((event.clientX - from.x) / 36);
+    if (!ticks) return;
+    clearTimeout(timer);
+    from = { x: from.x + ticks * 36, turned: true };
+    send({ t: 'rotate', key, ticks, pressed: false });
+  });
+  el.addEventListener('pointerup', (event) => {
+    if (from && !from.turned) {
+      const box = el.getBoundingClientRect();
+      send({ t: 'tap', key, hold: false,
+        x: Math.round((event.clientX - box.left) * 200 / box.width),
+        y: Math.round((event.clientY - box.top) * 100 / box.height) });
+    }
+    stop();
+  });
+  el.addEventListener('pointercancel', stop);
+}
+
+function paint(key) {
+  const view = views.get(key), slot = slots.get(key);
+  if (!view) return;
+  if (view.inner) return paintPanel(view, slot);
+  view.el.classList.toggle('used', !!slot);
+  const image = slot && slot.image || '';
+  view.img.style.visibility = image ? '' : 'hidden';
+  if (image && view.src !== image) { view.src = image; view.img.src = image; }
+  const title = slot && slot.title || '';
+  if (view.title.textContent !== title) view.title.textContent = title;
+}
+
+function layoutOf(url) {
+  const known = layouts.get(url);
+  if (known) return known.items;
+  const entry = { items: null };
+  layouts.set(url, entry);
+  if (!url.startsWith('$')) {
+    fetch(url).then((answer) => answer.json()).then((json) => {
+      entry.items = json.items || [];
+      for (const [key, slot] of slots) if (slot.layout === url) paint(key);
+    }).catch(() => layouts.delete(url));
+  }
+  return null;
+}
+
+function paintPanel(view, slot) {
+  const items = slot && layoutOf(slot.layout);
+  if (!items) { view.inner.textContent = ''; view.layout = null; return; }
+  if (view.layout !== slot.layout) {
+    view.layout = slot.layout;
+    view.inner.textContent = '';
+    view.parts = items.map((item) => {
+      const el = document.createElement('div');
+      el.className = 'item';
+      const child = item.type === 'pixmap' ? new Image() : item.type === 'text' ? null : document.createElement('div');
+      if (child) el.append(child);
+      view.inner.append(el);
+      return { el, child };
+    });
+  }
+  items.forEach((base, i) => {
+    const { el, child } = view.parts[i];
+    let item = base, value = slot.feedback[base.key];
+    if (value && typeof value === 'object') { item = Object.assign({}, base, value); value = value.value; }
+    if (value === undefined) value = base.value;
+    el.hidden = item.enabled === false;
+    const [x, y, w, h] = item.rect || [0, 0, 200, 100];
+    let css = `left:${x}px;top:${y}px;width:${w}px;height:${h}px;opacity:${item.opacity === undefined ? 1 : item.opacity};background:${item.background || 'none'};`;
+    if (item.type === 'text') {
+      const font = item.font || {};
+      css += `color:${item.color || '#fff'};font-size:${font.size || 14}px;font-weight:${font.weight || 400};text-align:${item.alignment || 'left'};line-height:${h}px;`;
+      const text = value === undefined || value === null ? '' : String(value);
+      if (el.textContent !== text) el.textContent = text;
+    } else if (item.type === 'pixmap') {
+      const src = !value ? '' : /^(data:|\/)/.test(value) ? value : '/bundle/' + value;
+      child.style.visibility = src ? '' : 'hidden';
+      if (src && el.src !== src) { el.src = src; child.src = src; }
+    } else {
+      const { min, max } = item.range || { min: 0, max: 100 };
+      const part = Math.max(0, Math.min(1, ((Number(value) || 0) - min) / ((max - min) || 1)));
+      css += `background:${item.bar_bg_c || '#333'};border:${item.border_w === undefined ? 2 : item.border_w}px solid ${item.bar_border_c || '#fff'};`;
+      child.style.cssText = `height:100%;width:${part * 100}%;background:${item.bar_fill_c || '#fff'}`;
+    }
+    if (el.css !== css) { el.css = css; el.style.cssText = css; }
+  });
+}
+
+// Flashes when the game closes. It stops at a touch, when the game starts, or when the link ends,
+// which over USB means that the tablet was unplugged.
+let acknowledged = 0, closings = 0;
+function setGame(game) {
+  if (game.closings < closings) acknowledged = 0;   // Verse Panel was started again
+  closings = game.closings;
+  $('unplug').hidden = game.running || closings === acknowledged;
+}
+$('unplug').addEventListener('click', () => { acknowledged = closings; $('unplug').hidden = true; });
+
+$('full').addEventListener('click', () => {
+  const page = document.documentElement;
+  const asked = (page.requestFullscreen || page.webkitRequestFullscreen).call(page);
+  if (asked) asked.catch(() => {});
+});
+for (const name of ['fullscreenchange', 'webkitfullscreenchange']) {
+  document.addEventListener(name, () => { $('full').hidden = !!(document.fullscreenElement || document.webkitFullscreenElement); });
+}
+document.addEventListener('contextmenu', (event) => event.preventDefault());
+setInterval(() => send({ t: 'beat' }), 5000);
+connect();
+</script>
+</body>
+</html>

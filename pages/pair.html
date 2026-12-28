@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pair with Verse Panel</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; place-items: center; background: #000; color: #dff1f8; font: 20px/1.45 Roboto, system-ui, sans-serif; }
+  form { width: min(460px, 90vw); }
+  label { display: block; margin-bottom: 14px; }
+  input { width: 100%; height: 84px; background: #071620; color: inherit; border: 2px solid #2b6f8c; border-radius: 10px;
+    font: 500 46px/1 Roboto, system-ui, sans-serif; letter-spacing: .24em; text-align: center; }
+  button { width: 100%; height: 64px; margin-top: 14px; border: 0; border-radius: 10px; background: #58c7ee; color: #001018;
+    font: 500 22px/1 Roboto, system-ui, sans-serif; }
+  p { min-height: 1.45em; margin: 14px 0 0; color: #ffb65c; }
+</style>
+</head>
+<body>
+<form id="form">
+  <label for="code">Type the pairing code from the Verse Panel window on your PC.</label>
+  <input id="code" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" required autofocus>
+  <button>Pair</button>
+  <p id="result" role="alert"></p>
+</form>
+<script>
+document.getElementById('form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const result = document.getElementById('result');
+  try {
+    const answer = await fetch('/pair', { method: 'POST', body: document.getElementById('code').value });
+    if (answer.ok) return location.reload();
+    result.textContent = answer.status === 429
+      ? 'Too many wrong codes. Wait one minute, then try again.'
+      : 'That code is wrong. Check the window on your PC.';
+  } catch (_) {
+    result.textContent = 'The PC did not answer. Check that Verse Panel is still running.';
+  }
+});
+</script>
+</body>
+</html>
