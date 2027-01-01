@@ -39,8 +39,8 @@
 <body>
 <div id="deck"></div>
 <div id="bar"><span id="page"></span><b id="demo" hidden>Demo data</b><button id="full">Full screen</button></div>
-<div id="lost">Not connected to your PC<small id="why">Plug in the cable, and check that Verse Panel is running.</small></div>
-<div id="unplug" role="alert" hidden><div>Unplug the tablet<small>Star Citizen has closed. Touch to dismiss.</small></div></div>
+<div id="lost">Not connected to your PC<small id="why">Connecting…</small></div>
+<div id="unplug" role="alert" hidden><div>Unplug the tablet<small id="closed">Star Citizen has closed. Touch to dismiss.</small></div></div>
 <script>
 // Plain old script, so that a browser too old for the page can still say so.
 window.onerror = function (message, file, line) {
@@ -54,6 +54,13 @@ const $ = (id) => document.getElementById(id);
 const slots = new Map(), views = new Map(), layouts = new Map();
 let model = null, socket = null, opened = false;
 
+// Over USB the page is at `localhost`; on Wi-Fi it is at the PC's own address.
+const wifi = !/^(localhost|127\.)/.test(location.hostname);
+const lostHelp = wifi ? 'Check that the tablet is on your Wi-Fi, and that Verse Panel was started on Wi-Fi.'
+  : 'Plug in the cable, and check that Verse Panel is running.';
+$('why').textContent = lostHelp;
+if (wifi) $('closed').textContent = 'Star Citizen has closed. If the tablet is on a charger, unplug it. Touch to dismiss.';
+
 const send = (message) => { if (socket && socket.readyState === 1) socket.send(JSON.stringify(message)); };
 
 function connect() {
@@ -61,7 +68,7 @@ function connect() {
   socket.onopen = () => { opened = true; send({ t: 'tablet', browser: navigator.userAgent }); };
   socket.onmessage = (event) => receive(JSON.parse(event.data));
   socket.onclose = () => { $('lost').hidden = false; $('unplug').hidden = true;
-    $('why').textContent = opened ? 'Plug in the cable, and check that Verse Panel is running.'
+    $('why').textContent = opened ? lostHelp
       : 'This page has not reached the program yet. Check that Verse Panel is running, then reload the page.'; setTimeout(connect, 1500); };
 }
 

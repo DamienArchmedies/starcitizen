@@ -44,6 +44,7 @@ LOG_LINES = 300
 REDRAW_SECONDS = 0.15
 SILENCE_SECONDS = 15
 MAX_WAITING = 1000
+WIFI_HELP_SECONDS = 90
 
 
 # --- printing ---------------------------------------------------------------------------------
@@ -970,6 +971,7 @@ class Pairing:
 class Site:
     def __init__(self, host, pairing):
         self.host, self.pairing = host, pairing
+        self.reached = False  # whether a device has asked for a page over Wi-Fi
 
     @staticmethod
     def page(name):
@@ -998,6 +1000,10 @@ class Site:
         on_this_pc = ipaddress.ip_address(caller.split("%")[0]).is_loopback
         if not is_home(caller) or not is_trusted(headers):
             return self.reply(writer, 403, b"Only devices on your home network can open this page.")
+        if not on_this_pc and not self.reached:
+            self.reached = True
+            paired = self.pairing.knows(headers)
+            say("A device reached this PC over Wi-Fi." + ("" if paired else f" Pairing code: {self.pairing.code}"))
         if method == "POST" and path == "/pair":
             return await self.pair(reader, writer, headers)
         if method != "GET":
@@ -1147,7 +1153,7 @@ async def run_adb(adb, *arguments):
     return None if process.returncode == 0 else errors.decode("utf-8", "replace") or "adb failed"
 
 
-async def keep_usb(adb, port, host):
+async def keep_usb(adb, port, host, wifi):
     """Google's adb makes `localhost` on the tablet lead to this PC over the cable. This sets the
     link up again each time the tablet is plugged in, and opens the page if it is not open."""
     said = None
@@ -1162,7 +1168,8 @@ async def keep_usb(adb, port, host):
         else:
             now = "Waiting for the tablet on USB."
         new, said = now != said, now
-        if new:
+        # On Wi-Fi the cable is optional, so its absence is not worth a line.
+        if new and not (wifi and now == "Waiting for the tablet on USB."):
             say(now)
         if error is None and new:
             # An open page reconnects by itself within this time.
@@ -1231,14 +1238,48 @@ async def watch_game(host):
 # --- start ---------------------------------------------------------------------------------------------------
 
 
-def home_address():
-    """Asks the system which local address it would use. Connecting a UDP socket sends nothing."""
+def home_addresses():
+    """This PC's addresses on home networks, the likeliest first. A VPN or a virtual machine program
+    can add others, so there may be several."""
+    found = []
+    # Asks the system which address it would use. Connecting a UDP socket sends nothing.
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         try:
             probe.connect(("192.0.2.1", 9))
-            return probe.getsockname()[0]
+            found.append(probe.getsockname()[0])
         except OSError:
-            return "localhost"
+            pass
+    try:
+        found += socket.gethostbyname_ex(socket.gethostname())[2]
+    except OSError:
+        pass
+    return [a for a in dict.fromkeys(found) if is_home(a) and not a.startswith(("127.", "169.254."))]
+
+
+def show_wifi(addresses, port, code):
+    if not addresses:
+        say("  Wi-Fi: this PC is not on a home network. Connect it to your router, then start this again.\n")
+        return
+    say("  ON THE TABLET, on the same home network as this PC:")
+    say(f"    1. Open Chrome and go to   http://{addresses[0]}:{port}")
+    if addresses[1:]:
+        say("       If that does not open:  " + "  or  ".join(f"http://{a}:{port}" for a in addresses[1:]))
+    say(f"    2. If it asks for a code:  {code}\n")
+    say("  If Windows asks about Python and networks, allow it on private networks.\n")
+
+
+async def help_wifi(site):
+    """A blocked connection never arrives, so all this can notice is that nobody came."""
+    await asyncio.sleep(WIFI_HELP_SECONDS)
+    if not site.reached:
+        say(
+            "No tablet has reached this PC over Wi-Fi yet. If the page does not open on the tablet:\n"
+            "  - Put the tablet on the same network as this PC, not a guest network.\n"
+            "  - In Windows Settings > Network & internet, open this PC's connection and choose Private network.\n"
+            "  - In Windows Security > Firewall & network protection > Allow an app through firewall,\n"
+            "    choose Change settings and tick the Python entry and its Private box. The program is:\n"
+            f"    {sys.executable}"
+        )
 
 
 def read_options():
@@ -1281,19 +1322,21 @@ async def main(options):
         stop(f"Cannot use port {options.port}: {error}\nVerse Panel may already be running, perhaps as the demo.")
 
     say("Verse Panel (unofficial). Leave this window open while you play.\n")
+    addresses = home_addresses() if options.wifi else []
     if options.wifi:
-        say(f"  Wi-Fi: on the tablet, open http://{home_address()}:{options.port}")
-        say(f"  Pairing code: {pairing.code}")
-    if options.adb:
+        show_wifi(addresses, options.port, pairing.code)
+    elif options.adb:
         say(f"  USB: plug the tablet in. The page opens at http://localhost:{options.port}")
-    elif not options.wifi:
+    else:
         say("  USB needs Google's platform-tools folder next to this script. See READ ME FIRST.txt.")
     say(f"  To change keys, on this PC open http://localhost:{options.port}/edit\n")
     say("Showing DEMO data. Key presses are not sent to the game.\n" if options.demo else "Showing LIVE game data.\n")
 
     jobs = [host.keep_plugin(), watch_game(host), server.serve_forever()]
     if options.adb:
-        jobs.append(keep_usb(options.adb, options.port, host))
+        jobs.append(keep_usb(options.adb, options.port, host, options.wifi))
+    if addresses:
+        jobs.append(help_wifi(site))
     try:
         await asyncio.gather(*jobs)
     finally:

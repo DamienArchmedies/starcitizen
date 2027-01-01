@@ -2,6 +2,7 @@ import json
 import pathlib
 import tempfile
 import unittest
+import unittest.mock
 
 import verse_panel as vp
 
@@ -25,6 +26,13 @@ class Tests(unittest.TestCase):
             self.assertTrue(vp.is_home(address), address)
         for address in ("8.8.8.8", "172.32.0.1", "::ffff:8.8.8.8"):
             self.assertFalse(vp.is_home(address), address)
+
+    def test_offered_addresses_are_on_a_home_network(self):
+        names = ("pc", [], ["127.0.1.1", "192.168.1.20", "169.254.7.7", "100.64.0.9", "10.0.0.4", "192.168.1.20"])
+        with unittest.mock.patch.object(vp.socket, "gethostbyname_ex", return_value=names), \
+                unittest.mock.patch.object(vp.socket, "socket") as probe:
+            probe.return_value.__enter__.return_value.getsockname.return_value = ("10.0.0.4", 1)
+            self.assertEqual(vp.home_addresses(), ["10.0.0.4", "192.168.1.20"])
 
     def test_five_wrong_codes_pause_pairing(self):
         with tempfile.TemporaryDirectory() as folder:
