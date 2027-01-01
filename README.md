@@ -23,9 +23,9 @@ game's official telemetry and draws the keys, and shows those keys on a web page
 | `pages/tablet.html` | What the tablet shows. Edit it, then reload the page. |
 | `pages/editor.html` | The key editor, on the PC at `http://localhost:8420/edit`. |
 | `pages/pair.html` | Asks for the pairing code on Wi-Fi. |
-| `Start Verse Panel.bat` | Starts it with live game data. |
+| `Start Verse Panel.bat` | Starts it with live game data, over USB. |
+| `Start Verse Panel on Wi-Fi.bat` | The same without the cable. See [Use it on Wi-Fi](#use-it-on-wi-fi). |
 | `Try with demo data.bat` | Starts it with made-up data. Nothing is sent to the game. |
-| `Use Wi-Fi instead.bat` | Also lets the home network in, with a pairing code. |
 | `test_verse_panel.py` | Quick checks: `python -m unittest` |
 
 `tablet.html` must work in the tablet's old browser. It was checked in Chrome 63 and 70, so avoid
@@ -47,6 +47,22 @@ Put both next to `verse_panel.py`:
 2. In Star Citizen, open Options > Comms, FOIP, VR & Head Tracking and scroll to the end. Set "Game
    Telemetry" to Yes. For keys that control the ship, also set "Game Telemetry Actions" to Yes.
 3. Plug in the tablet and double-click `Start Verse Panel.bat`.
+
+## Use it on Wi-Fi
+
+1. Put the tablet on the same home network as the PC. The PC itself can be on a network cable.
+2. Close the Verse Panel window if one is open, then double-click `Start Verse Panel on Wi-Fi.bat`.
+   The first time, Windows may ask about Python and networks. Allow it on private networks.
+3. In Chrome on the tablet, open the address that the window shows, such as
+   `http://192.168.1.20:8420`. Type the pairing code from the window. The tablet asks for it only
+   once. Then bookmark the page.
+
+If the page does not open, leave the window open: after 90 seconds it lists what to check. Your
+router may give the PC a new address one day. Then open the new address from the window and pair
+again, or reserve the PC's address in the router's settings to prevent it.
+
+Keeping the screen on: "Stay awake" works only while the tablet is charging. With no charger, raise
+the tablet's screen timeout, or open the address in Fully Kiosk Browser, which can keep the screen on.
 
 ## Your data
 
